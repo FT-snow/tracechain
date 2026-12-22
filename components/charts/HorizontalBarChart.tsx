@@ -1,6 +1,5 @@
 "use client";
 
-import { useReducedMotion } from "framer-motion";
 import {
   Bar,
   BarChart,
@@ -27,15 +26,15 @@ export interface HorizontalBarDatum {
 export type SeverityLevel = NonNullable<HorizontalBarDatum["severity"]>;
 
 const SEVERITY_COLORS: Record<SeverityLevel, string> = {
-  danger: "var(--danger)",
-  normal: "var(--normal)",
-  safe: "var(--safe)",
+  danger: "var(--risk-hi)",
+  normal: "var(--text-secondary)",
+  safe: "var(--control)",
 };
 
 const SEVERITY_LABELS: Record<SeverityLevel, string> = {
-  danger: "Danger",
-  normal: "Normal",
-  safe: "Safe",
+  danger: "High, 40 or more",
+  normal: "Medium, 20 to 39",
+  safe: "Low, under 20",
 };
 
 interface HorizontalBarChartProps {
@@ -50,12 +49,11 @@ interface HorizontalBarChartProps {
 export default function HorizontalBarChart({
   data,
   valueLabel,
-  color = "var(--chart-1)",
+  color = "var(--text-secondary)",
   className,
-  rowHeight = 44,
+  rowHeight = 36,
   highlightMax = true,
 }: HorizontalBarChartProps) {
-  const reduceMotion = useReducedMotion() ?? false;
   const severityMode = data.some((d) => d.severity !== undefined);
   const maxIndex =
     highlightMax && data.length > 0
@@ -76,10 +74,10 @@ export default function HorizontalBarChart({
           {(Object.keys(SEVERITY_LABELS) as SeverityLevel[]).map((s) => (
             <span key={s} className="flex items-center gap-2">
               <span
-                className="h-2 w-2 rounded-full"
+                className="h-2.5 w-2.5"
                 style={{ backgroundColor: SEVERITY_COLORS[s] }}
               />
-              <span className="mono text-[11px] font-bold uppercase tracking-wider text-text-muted">
+              <span className="text-sm text-text-secondary">
                 {SEVERITY_LABELS[s]}
               </span>
             </span>
@@ -102,11 +100,11 @@ export default function HorizontalBarChart({
           <YAxis
             dataKey="label"
             type="category"
-            width={132}
+            width={96}
             tickLine={false}
             axisLine={false}
             tickMargin={8}
-            tick={{ fill: "var(--text-secondary)", fontSize: 12 }}
+            tick={{ fill: "var(--text-secondary)", fontSize: 14 }}
           />
           <XAxis dataKey="value" type="number" hide />
           <ChartTooltip
@@ -116,16 +114,16 @@ export default function HorizontalBarChart({
           <Bar
             dataKey="value"
             fill="var(--color-value)"
-            radius={6}
-            activeBar={severityMode ? false : { fill: "var(--chart-2)" }}
-            isAnimationActive={!reduceMotion}
+            radius={0}
+            activeBar={severityMode ? false : { fill: "var(--text-primary)" }}
+            isAnimationActive={false}
           >
             <LabelList
               dataKey="value"
               position="right"
               offset={8}
               className="fill-text-primary"
-              fontSize={12}
+              fontSize={14}
             />
             {data.map((d, i) => (
               <Cell
@@ -134,7 +132,7 @@ export default function HorizontalBarChart({
                   severityMode && d.severity
                     ? SEVERITY_COLORS[d.severity]
                     : i === maxIndex
-                      ? "var(--chart-3)"
+                      ? "var(--text-primary)"
                       : undefined
                 }
               />

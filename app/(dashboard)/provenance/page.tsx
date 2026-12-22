@@ -1,109 +1,128 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-interface DatasetEntry {
-  address: string;
-  chain: string;
-  name: string;
-  walletType: string;
-}
+import { CopyButton, Notice, PageHeader, Panel } from "@/components/app/ui";
+import { chainName } from "@/lib/chains";
+import { apiHeaders } from "@/lib/client/trace";
 
 interface DatasetInfo {
   version: number;
   sha256: string;
   count: number;
   chains: string[];
-  entries: DatasetEntry[];
+  entries: { address: string; chain: string; name: string; walletType: string }[];
 }
+
+const TYPES: Record<string, string> = { hot: "Hot wallet", cold: "Cold wallet", deposit: "Deposit wallet" };
 
 export default function ProvenancePage() {
   const [data, setData] = useState<DatasetInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    fetch("/api/dataset", {
-      headers: process.env.NEXT_PUBLIC_TRACECHAIN_API_KEY
-        ? { "x-api-key": process.env.NEXT_PUBLIC_TRACECHAIN_API_KEY }
-        : {},
-    })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Dataset unavailable"))))
-      .then(setData)
-      .catch((e) => setError(e.message));
-  }, []);
+    const ctl = new AbortController();
+    fetch("/api/dataset", { headers: apiHeaders(), signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((d: DatasetInfo) => setData(d))
+      .catch(() => !ctl.signal.aborted && setError(true));
+    return () => ctl.abort();
+  }, [attempt]);
+
+  const names = data ? new Set(data.entries.map((e) => e.name)).size : 0;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-text-primary">
-          Provenance
-        </h1>
-        <p className="mt-1 text-sm text-text-secondary">
-          The exchange dataset every report cites. Exact-address matching means
-          no heuristics — and this page is the receipts.
-        </p>
-      </div>
+    <>
+      <PageHeader title="Provenance">
+        The exchange registry behind every match. A trace names an exchange only when a wallet
+        equals an address in this list, on the same blockchain.
+      </PageHeader>
 
       {error && (
-        <div className="rounded-sm border border-risk-hi/40 bg-risk-hi/5 px-4 py-3">
-          <span className="text-sm text-risk-hi">{error}</span>
-        </div>
+        <Notice
+          tone="error"
+          title="The registry did not load"
+          action={
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setError(false);
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </button>
+          }
+        />
+      )}
+
+      {!data && !error && (
+        <Panel title="Loading the registry">
+          <div className="space-y-4" role="status" aria-label="Loading">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="skeleton h-5 w-full" />
+            ))}
+          </div>
+        </Panel>
       )}
 
       {data && (
         <>
-          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-sm border border-border bg-border md:grid-cols-4">
-            {[
-              { label: "dataset version", v: `v${data.version}` },
-              { label: "entries", v: data.count },
-              { label: "chains", v: data.chains.join(" · ") },
-              { label: "integrity", v: "sha-256 bound" },
-            ].map((s) => (
-              <div key={s.label} className="bg-surface p-4">
-                <div className="mono text-xl font-bold text-text-primary">{s.v}</div>
-                <div className="mono mt-0.5 truncate text-[10px] uppercase tracking-wider text-text-muted">
-                  {s.label}
-                </div>
+          <Panel
+            title={`${data.count} wallets of ${names} exchanges`}
+            aside={`${data.chains.map(chainName).join(", ")} only`}
+          >
+            <table className="w-full text-sm">
+              <thead className="sr-only md:not-sr-only">
+                <tr className="text-left text-text-secondary">
+                  <th scope="col" className="pb-2 font-normal">Exchange</th>
+                  <th scope="col" className="pb-2 font-normal">Type</th>
+                  <th scope="col" className="pb-2 font-normal">Address</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {data.entries.map((e) => (
+                  <tr
+                    key={e.address + e.chain}
+                    className="grid grid-cols-[1fr_auto] gap-y-1 py-3 md:table-row md:py-0"
+                  >
+                    <td className="font-medium md:w-40 md:py-3">{e.name}</td>
+                    <td className="text-text-secondary md:w-40 md:py-3">
+                      {TYPES[e.walletType] ?? e.walletType}
+                    </td>
+                    <td className="mono col-span-2 break-all md:py-3">{e.address}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Panel>
+
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <Panel title="Registry fingerprint" aside={`Version ${data.version}`}>
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <p className="mono text-lg">{data.sha256}</p>
+                <CopyButton text={data.sha256} />
               </div>
-            ))}
+              <p className="mt-4 text-sm text-text-secondary">
+                The first 16 characters of the list’s SHA-256 hash. Every report records it, so you
+                can tell which version of the list a report used.
+              </p>
+            </Panel>
+            <Panel title="Limits of this list">
+              <ul className="list-disc space-y-2 pl-5 text-sm text-text-secondary">
+                <li>
+                  A wallet that is missing here is not cleared. The trace says “No exchange named”.
+                </li>
+                <li>
+                  Entries do not yet carry a source link. Ask the exchange to confirm a wallet before
+                  acting on a match.
+                </li>
+              </ul>
+            </Panel>
           </div>
-
-          <div className="mono rounded-sm border border-border bg-surface px-4 py-2 text-[10px] text-text-muted">
-            dataset sha256: {data.sha256}
-          </div>
-
-          <div className="card">
-            <div className="border-b border-border px-5 py-3">
-              <h3 className="text-sm font-semibold text-text-primary">
-                Registry ({data.count} entries)
-              </h3>
-            </div>
-            <div className="divide-y divide-border font-mono text-xs">
-              {data.entries.map((e) => (
-                <div key={e.address + e.chain} className="flex items-center gap-3 px-5 py-2.5">
-                  <span className="w-56 shrink-0 text-text-primary">{e.name}</span>
-                  <span className="w-12 shrink-0 uppercase text-text-muted">{e.chain}</span>
-                  <span className="w-20 shrink-0 text-text-secondary">{e.walletType}</span>
-                  <span className="truncate text-text-secondary">{e.address}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <p className="text-xs leading-relaxed text-text-muted">
-            Sources: addresses published by the exchanges themselves
-            (proof-of-reserve and status pages) plus public law-enforcement
-            liaison channels. Every generated report records the dataset version
-            and integrity hash it used, so matching is auditable per report.
-          </p>
         </>
       )}
-
-      {!data && !error && (
-        <div className="rounded-sm border border-dashed border-border py-16 text-center">
-          <p className="text-sm text-text-secondary">loading registry…</p>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

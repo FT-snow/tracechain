@@ -1,113 +1,95 @@
 "use client";
 
+import Link from "next/link";
 import HorizontalBarChart from "@/components/charts/HorizontalBarChart";
-import { Badge } from "@/components/ui/badge";
-import { demoHeatmap, demoCorrelations } from "@/lib/data";
+import { Address, Empty, PageHeader, Panel, SampleNotice } from "@/components/app/ui";
+import { demoCorrelations, demoHeatmap } from "@/lib/data";
+import { useStored } from "@/lib/client/storage";
+import { HISTORY_KEY, NO_HISTORY, type HistoryEntry } from "@/lib/client/trace";
 
 export default function HeatmapPage() {
+  const [history] = useStored(HISTORY_KEY, NO_HISTORY);
   const sorted = [...demoHeatmap].sort((a, b) => b.count - a.count);
   const total = demoHeatmap.reduce((s, d) => s + d.count, 0);
-  const clusterData = demoCorrelations.map((c) => ({
-    label: c.id,
-    value: c.walletCluster.length,
-  }));
+
+  const groups = new Map<string, HistoryEntry[]>();
+  for (const h of history) {
+    if (h.source !== "live" || !h.depositAddress) continue;
+    groups.set(h.depositAddress, [...(groups.get(h.depositAddress) ?? []), h]);
+  }
+  const shared = [...groups].filter(([, list]) => list.length > 1);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-[32px] leading-tight font-bold tracking-tight text-text-primary">
-          Heat Map
-        </h1>
-        <p className="mt-1 text-base text-text-secondary">
-          Complaint volume by district. Total active: {total}.
-        </p>
-      </div>
+    <>
+      <PageHeader title="Heat Map">
+        Complaint volume by district, and wallets that different cases have in common.
+      </PageHeader>
 
-      <div className="card p-5">
-        <h3 className="text-lg font-semibold text-text-primary">
-          Complaint volume by district
-        </h3>
-        <p className="mt-1 text-sm text-text-secondary">
-          Ranked descending · {total} active complaints
-        </p>
-        <div className="mt-4">
+      <Panel title="Shared exchange wallets in your traces" aside="From live traces on this device">
+        {shared.length === 0 ? (
+          <Empty title="No shared wallet yet">
+            When two of your live traces end at the same exchange wallet, both appear here together.
+          </Empty>
+        ) : (
+          <ul className="-my-4 divide-y">
+            {shared.map(([deposit, list]) => (
+              <li key={deposit} className="py-4 text-sm">
+                <p className="font-medium">
+                  {list.length} traces end at {list[0].exchange} wallet <Address value={deposit} />
+                </p>
+                <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+                  {list.map((h) => (
+                    <li key={h.address}>
+                      <Link
+                        className="link"
+                        href={`/trace?address=${encodeURIComponent(h.address)}&chain=${h.chain}`}
+                      >
+                        <Address value={h.address} />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <SampleNotice>
+        The district figures and case links below are placeholders that show the layout. No complaint
+        feed is connected.
+      </SampleNotice>
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Panel title="Complaints by district (sample)" aside={<span className="num">{total} in total</span>}>
           <HorizontalBarChart
-            data={sorted.map((d) => ({
-              label: d.district,
-              value: d.count,
-              severity: d.severity,
-            }))}
+            data={sorted.map((d) => ({ label: d.district, value: d.count, severity: d.severity }))}
             valueLabel="complaints"
           />
-        </div>
-      </div>
+        </Panel>
 
-      <div>
-        <h2 className="text-2xl leading-tight font-bold tracking-tight text-text-primary">
-          Correlations
-        </h2>
-        <p className="mt-1 text-base text-text-secondary">
-          Separate cases converging on shared deposit wallets expose the same
-          operator.
-        </p>
+        <Panel title="Linked cases (sample)">
+          <ul className="-my-4 divide-y">
+            {demoCorrelations.map((c) => (
+              <li key={c.id} className="py-4 text-sm">
+                <p className="font-medium">{c.note}</p>
+                <dl className="mt-2 grid grid-cols-[6rem_minmax(0,1fr)] gap-y-1">
+                  <dt className="text-text-secondary">Wallet</dt>
+                  <dd>
+                    {c.walletCluster.map((w) => (
+                      <Address key={w} value={w} className="block" />
+                    ))}
+                  </dd>
+                  <dt className="text-text-secondary">Cases</dt>
+                  <dd className="num">{c.caseIds.map((id) => id.replace("case_", "")).join(", ")}</dd>
+                  <dt className="text-text-secondary">Strength</dt>
+                  <dd className="num">{c.strength} of 100</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </Panel>
       </div>
-
-      <div className="card p-5">
-        <h3 className="text-lg font-semibold text-text-primary">
-          Wallets per cluster
-        </h3>
-        <p className="mt-1 text-sm text-text-secondary">
-          Cluster size by linked deposit wallets
-        </p>
-        <div className="mt-4">
-          <HorizontalBarChart data={clusterData} valueLabel="wallets" />
-        </div>
-      </div>
-
-      <div className="space-y-4">
-        {demoCorrelations.map((c) => (
-          <div key={c.id} className="card p-5">
-            <div className="flex items-start justify-between gap-6">
-              <div className="flex-1">
-                <div className="flex items-center gap-3">
-                  <span className="mono text-xs font-semibold uppercase text-text-muted">
-                    cluster {c.id}
-                  </span>
-                  <Badge
-                    variant={c.strength > 80 ? "destructive" : "secondary"}
-                    className="mono font-bold uppercase"
-                  >
-                    strength {c.strength}
-                  </Badge>
-                </div>
-                <p className="mt-2 text-sm text-text-primary">{c.note}</p>
-                <div className="mono mt-3 space-y-1 text-[13px] text-text-secondary">
-                  {c.walletCluster.map((w) => (
-                    <div key={w}>{w}</div>
-                  ))}
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="mono text-xs uppercase tracking-wider text-text-muted">
-                  linked cases
-                </div>
-                <div className="mono mt-1 space-y-0.5 text-[13px] text-text-secondary">
-                  {c.caseIds.map((id) => (
-                    <div key={id}>{id}</div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="rounded-lg border border-dashed border-border py-10 text-center">
-        <p className="text-sm text-text-secondary">
-          New clusters form automatically when multiple traces resolve to the
-          same deposit wallet
-        </p>
-      </div>
-    </div>
+    </>
   );
 }

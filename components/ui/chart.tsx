@@ -79,10 +79,10 @@ function ChartTooltipContent({
 
   return (
     <div className="min-w-32 rounded-lg border border-border bg-surface-2 px-3 py-2 shadow-md">
-      <div className="mono text-[10px] uppercase tracking-wider text-text-muted">
+      <div className="text-sm text-text-secondary">
         {label}
       </div>
-      <div className="mono mt-1 text-[13px] font-semibold text-text-primary">
+      <div className="num mt-0.5 text-sm font-medium text-text-primary">
         {item.value}
         {valueLabel ? ` ${valueLabel}` : ""}
       </div>

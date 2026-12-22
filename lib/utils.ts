@@ -11,14 +11,34 @@ export function shortenAddress(addr: string, leading = 6, trailing = 4) {
   return `${addr.slice(0, leading)}…${addr.slice(-trailing)}`;
 }
 
-export function formatAmount(amount: number, chain: string) {
-  const symbol =
-    chain === "btc" ? "BTC" : chain === "tron" ? "TRX" : "ETH";
-  const usd = chain === "tron" ? amount * 0.12 : chain === "btc" ? amount * 58000 : amount * 3200;
-  return {
-    token: `${amount.toLocaleString(undefined, { maximumFractionDigits: 6 })} ${symbol}`,
-    usd: `$${usd.toLocaleString(undefined, { maximumFractionDigits: 0 })}`,
-  };
+const NATIVE: Record<string, string> = { BTC: "BTC", ETH: "ETH", BSC: "BNB", TRX: "TRX", TRON: "TRX" };
+
+/**
+ * The trace API does not say whether a live hop moved the native coin or a token,
+ * so only Bitcoin amounts and generated ones can carry a definite unit.
+ */
+export function formatAmount(amount: number, chain: string, live: boolean) {
+  const c = chain.toUpperCase();
+  const n = amount.toLocaleString("en-IN", { maximumFractionDigits: amount >= 1000 ? 2 : 6 });
+  const unit = NATIVE[c] ?? c;
+  if (!live || c === "BTC") return `${n} ${unit}`;
+  return c === "TRON" || c === "TRX" ? `${n} TRC-20 tokens` : `${n} ${unit} or tokens`;
+}
+
+export function formatTime(ts: number | string) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime()) || d.getTime() === 0) return "Time unknown";
+  return (
+    d.toLocaleString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone: "Asia/Kolkata",
+    }) + " IST"
+  );
 }
 
 export function timeAgo(ts: number) {

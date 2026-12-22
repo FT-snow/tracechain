@@ -1,74 +1,50 @@
-"use client";
+import type { CSSProperties } from "react";
+import MoneyTrail from "@/components/trace/MoneyTrail";
+import { SAMPLE_TRACE } from "@/lib/data";
+import { shortenAddress } from "@/lib/utils";
+import TraceForm from "./TraceForm";
 
-import dynamic from "next/dynamic";
-import { motion, useReducedMotion, Variants } from "framer-motion";
-
-const SplineScene = dynamic(() => import("./SplineScene"), {
-  ssr: false,
-  loading: () => null,
-});
-
-const container: Variants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.14, delayChildren: 0.1 } },
-};
-
-const item: Variants = {
-  hidden: { opacity: 0, y: 28 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: { duration: 0.8, ease: [0.22, 1, 0.36, 1] },
-  },
-};
+const delay = (d: number) => ({ "--d": d }) as CSSProperties;
 
 export default function Hero() {
-  const reduceMotion = useReducedMotion();
-
   return (
-    <section id="hero" className="relative min-h-screen pt-16">
-      <div className="mx-auto grid min-h-[calc(100vh-4rem)] max-w-7xl grid-cols-1 items-center lg:grid-cols-2">
-        <div className="relative z-10 flex flex-col justify-center px-5 py-14 md:px-8">
-          <motion.div
-            variants={reduceMotion ? undefined : container}
-            initial={reduceMotion ? false : "hidden"}
-            animate="visible"
-            className="max-w-xl"
+    <section className="px-4 pb-24 pt-6 md:px-8 md:pb-40">
+      <h1 className="display rise text-[13.5vw] leading-[0.98] sm:text-[11vw] lg:text-[10.4vw]">
+        <span className="flex flex-wrap items-center gap-x-[0.22em] lg:flex-nowrap">
+          Follow{" "}
+          <span
+            data-ui
+            className="mono inline-flex min-w-0 items-center rounded-[0.12em] bg-surface-3 px-[0.22em] py-[0.13em] text-[0.62em] tracking-[-0.06em]"
           >
-            <motion.h1
-              variants={item}
-              className="text-6xl font-bold leading-none tracking-tight text-text-primary md:text-8xl"
-            >
-              Trace.
-            </motion.h1>
-            <motion.p
-              variants={item}
-              className="mt-5 max-w-md text-lg text-text-secondary"
-            >
-              Submit a wallet. Get the exchange. Under a minute.
-            </motion.p>
-            <motion.div
-              variants={item}
-              className="mt-7 flex flex-wrap items-center gap-3"
-            >
-              <a href="/trace" className="btn-primary px-6 py-3">
-                Trace a wallet
-              </a>
-              <a href="#product" className="btn-ghost px-6 py-3">
-                View the trace
-              </a>
-            </motion.div>
-          </motion.div>
-        </div>
+            {shortenAddress(SAMPLE_TRACE.address)}
+          </span>
+        </span>
+        <span className="block">to the exchange</span>
+      </h1>
 
-        <div className="relative hidden h-[calc(100vh-4rem)] lg:block">
-          <SplineScene />
-        </div>
+      <div
+        className="rise mt-8 grid gap-x-12 gap-y-8 lg:grid-cols-2 lg:items-start"
+        style={delay(1)}
+      >
+        <p className="max-w-[46ch] text-xl leading-normal">
+          TraceChain helps cybercrime investigators follow stolen crypto. Enter the wallet a victim
+          reported. It lists every transfer it follows and names the exchange when the money reaches
+          a known exchange wallet.
+        </p>
+        <TraceForm />
       </div>
 
-      <div className="relative mx-auto h-[300px] max-w-7xl lg:hidden">
-        <SplineScene />
-      </div>
+      <figure data-ui className="rise mt-9 rounded-[10px] bg-surface p-5 md:p-9" style={delay(2)}>
+        <MoneyTrail
+          start={SAMPLE_TRACE.address}
+          hops={SAMPLE_TRACE.hops}
+          exchange={SAMPLE_TRACE.exchange}
+        />
+        <figcaption className="mt-9 text-text-secondary">
+          Sample trace. The wallets, amounts and times are made up; the last wallet is a real
+          Binance entry in the exchange registry.
+        </figcaption>
+      </figure>
     </section>
   );
 }

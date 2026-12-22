@@ -38,8 +38,8 @@ The system is deliberately honest about its data: every response carries its pro
 - Auto-generated court-ready investigation reports and freeze-request letters
 - Deterministic sandbox fallback so the interface never fails to produce a trace
 - NFT tracing: ERC-721 and ERC-1155 history with exchange cash-out flags
-- Live Watch: continuous 60-second polling of registered wallets
-- 3D fund-flow graph shared by the landing demo and live traces
+- Live Watch: re-traces watched wallets while the page is open and records an alert when a live route changes
+- Fund-flow trail on every trace, with a 3D view
 - Session-gated officer dashboard (Convex Auth), key-gated REST API, CLI, and browser terminal
 - Chainable workflows: Trace to Report to Live Watch in one continuous path
 
@@ -81,7 +81,7 @@ Single-run measurements against the production deployment (Vercel, free tiers):
 | Live BTC trace (3 hops) | ~11 s | blockchain.info incl. backoff |
 | NFT history (100 transfers) | ~5 s | Blockscout, keyless |
 | Report generation (report + freeze letter) | ~3 s | single combined generation, throughput-routed |
-| Report re-verification | < 1 s | content-hash comparison, deterministic engine |
+| Report re-verification | one trace | recomputes the saved report's SHA-256, then compares a new trace with the stored hops and score |
 
 ## Quickstart
 

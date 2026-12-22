@@ -16,10 +16,10 @@
 - **Report history + inline viewing** on `/reports`.
 
 ## Interfaces
-- **Landing page** — dark noir minimal design, custom Norse typography, Spline 3D hero, looping 3D fund-flow demo.
+- **Landing page** — the reported wallet sits inside the headline, above a labelled sample trail; a four-stage walkthrough; a recorded live Bitcoin trace with links to the public ledger; a plain list of limits.
 - **Officer dashboard** — trace, live watch, reports, correlations, heatmap, settings; Convex Auth session-gated.
-- **3D fund-flow graph** — curved tube edges with progressive draw, flat-shaded nodes, depth fog, auto-orbit; shared by demo loop and live traces.
-- **Live Watch** — 60s polling of registered wallets with per-wallet risk, source tag, last-checked status.
+- **Money trail and 3D view** — every trace result shows the route as a trail, with the 3D fund-flow graph as a second view.
+- **Live Watch** — re-traces watched wallets on an interval set in Settings (60s by default) while the page is open, and records an alert when a live route changes.
 - **Browser terminal** — WSL-mirrored shell (`trace`, `nft`, `report`, `status`, `help`) speaking to the same engine.
 - **CLI** — `bun cli/tracechain.js trace|nft|report` — works locally or against any deployment; table + JSON output.
 

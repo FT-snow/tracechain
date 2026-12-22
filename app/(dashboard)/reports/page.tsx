@@ -1,297 +1,342 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useSearchParams } from "next/navigation";
-import { TraceResult } from "@/lib/data";
-import { shortenAddress } from "@/lib/utils";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import AddressForm, { type ChainChoice } from "@/components/app/AddressForm";
+import Markdown from "@/components/app/Markdown";
+import { Address, Empty, Notice, PageHeader, SourceTag } from "@/components/app/ui";
+import { chainCode, chainName, detectChainCode, type ChainCode } from "@/lib/chains";
+import {
+  NO_CHAIN,
+  NO_REPORTS,
+  REPORTS_KEY,
+  REPORT_CHAIN_KEY,
+  verdictFor,
+  type Report,
+} from "@/lib/client/reports";
+import { readStored, useStored, writeStored } from "@/lib/client/storage";
+import { contentHash, fetchTrace, isAbort, postJson, reportPayload } from "@/lib/client/trace";
+import { formatTime, shortenAddress } from "@/lib/utils";
 
-interface Report {
-  id: string;
-  address: string;
-  content: string;
-  createdAt: number;
+interface ReportResponse {
+  report: string;
   sha256Hash: string;
-  contentHash: string;
-  prevHash: string;
-  datasetVersion: number;
-  datasetSha: string;
-  verify?: { verdict: string; detail: string; verifiedAt: number };
+  contentHash?: string;
+  prevHash?: string;
+  datasetVersion?: number;
+  datasetSha?: string;
 }
 
-const CHAIN_KEY = "tracechain_reports_chain";
+const PRINT_CSS = `
+body { font: 11pt/1.5 Georgia, "Times New Roman", serif; color: #111; margin: 2.5rem auto; max-width: 46rem; padding: 0 1rem; }
+h1 { font-size: 20pt; line-height: 1.2; margin: 0 0 .5rem; }
+h3 { font-size: 14pt; margin-top: 1.6rem; } h4 { font-size: 11.5pt; margin-top: 1.2rem; }
+h3, h4 { break-after: avoid; } tr { break-inside: avoid; }
+table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+th, td { border-bottom: 1px solid #bbb; padding: .3rem .4rem .3rem 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+hr { border: 0; border-top: 1px solid #bbb; margin: 1.6rem 0; }
+.warn { border: 2px solid #111; padding: .6rem .8rem; font-weight: bold; }
+.facts { font: 8.5pt/1.5 "Courier New", monospace; overflow-wrap: anywhere; border-top: 1px solid #bbb; margin-top: 2rem; padding-top: .8rem; }
+`;
+
+const SIMULATED_WARNING =
+  "Simulated trace, not evidence. The wallets, transactions and exchange in this report are not real. Do not send the letter.";
 
 export default function ReportsPage() {
-  const params = useSearchParams();
-  const autoRan = useRef(false);
-  const [input, setInput] = useState("");
-  const [generating, setGenerating] = useState(false);
+  const [address, setAddress] = useState("");
+  const [chain, setChain] = useState<ChainChoice>("AUTO");
   const [error, setError] = useState<string | null>(null);
-  const [reports, setReports] = useState<Report[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [step, setStep] = useState<"trace" | "write" | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [verifying, setVerifying] = useState<string | null>(null);
+  const [reports] = useStored(REPORTS_KEY, NO_REPORTS);
+  const abort = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    const raw = localStorage.getItem("tracechain_reports");
-    if (raw) setReports(JSON.parse(raw));
-  }, []);
-
-  const store = (list: Report[]) => {
-    setReports(list);
-    localStorage.setItem("tracechain_reports", JSON.stringify(list));
-  };
-
-  const headers = () => ({
-    "Content-Type": "application/json",
-    ...(process.env.NEXT_PUBLIC_TRACECHAIN_API_KEY
-      ? { "x-api-key": process.env.NEXT_PUBLIC_TRACECHAIN_API_KEY }
-      : {}),
-  });
-
-  const readChain = (): string[] => {
+  const write = useCallback(async (target: string, on: ChainCode) => {
+    abort.current?.abort();
+    const ctl = new AbortController();
+    abort.current = ctl;
+    setFailure(null);
+    setStep("trace");
     try {
-      const raw = localStorage.getItem(CHAIN_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
-    } catch {
-      return [];
-    }
-  };
-
-  const lastHash = () => {
-    const chain = readChain();
-    return chain.length ? chain[chain.length - 1] : "";
-  };
-
-  const generate = async (override?: string) => {
-    const address = (override ?? input).trim();
-    if (address.length < 20) {
-      setError("Enter a valid wallet address");
-      return;
-    }
-    setGenerating(true);
-    setError(null);
-    try {
-      const traceRes = await fetch("/api/trace", {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ address }),
-      });
-      const trace: TraceResult = await traceRes.json();
-      if (!traceRes.ok)
-        throw new Error(
-          (trace as unknown as { error?: string }).error || "Trace failed"
-        );
-
-      const reportRes = await fetch("/api/report", {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ ...trace, prevHash: lastHash() }),
-      });
-      const rep = await reportRes.json();
-      if (!reportRes.ok) throw new Error(rep.error || "Report failed");
-
+      const trace = await fetchTrace(target, on, ctl.signal);
+      setStep("write");
+      const hashes = readStored(REPORT_CHAIN_KEY, NO_CHAIN);
+      const prevHash = hashes[hashes.length - 1] ?? "";
+      const rep = await postJson<ReportResponse>("/api/report", reportPayload(trace, prevHash), ctl.signal);
+      if (ctl.signal.aborted) return;
       const entry: Report = {
         id: crypto.randomUUID(),
-        address,
-        content: rep.report ?? String(rep),
+        address: trace.address,
+        chain: trace.chain,
+        source: trace.source,
+        hops: trace.hops,
+        riskScore: trace.riskScore,
+        content: rep.report,
         createdAt: Date.now(),
-        sha256Hash: rep.sha256Hash ?? "",
-        contentHash: rep.contentHash ?? rep.sha256Hash ?? "",
-        prevHash: rep.prevHash ?? "",
+        sha256Hash: rep.sha256Hash,
+        contentHash: rep.contentHash ?? rep.sha256Hash,
+        prevHash: rep.prevHash ?? prevHash,
         datasetVersion: rep.datasetVersion ?? 0,
         datasetSha: rep.datasetSha ?? "",
       };
-
-      const chain = readChain();
-      chain.push(entry.contentHash);
-      localStorage.setItem(CHAIN_KEY, JSON.stringify(chain));
-
-      const list = [entry, ...reports];
-      store(list);
+      const saved =
+        writeStored(REPORTS_KEY, [entry, ...readStored(REPORTS_KEY, NO_REPORTS)]) &&
+        writeStored(REPORT_CHAIN_KEY, [...hashes, entry.contentHash]);
+      if (!saved)
+        throw new Error("The report was written but this browser has no room to save it. Export and clear older reports.");
       setOpenId(entry.id);
-      setInput("");
+      setAddress("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Report generation failed");
+      if (!isAbort(e)) setFailure(e instanceof Error ? e.message : "The report was not written.");
     } finally {
-      setGenerating(false);
+      if (abort.current === ctl) setStep(null);
     }
-  };
+  }, []);
 
-  const reverify = async (r: Report) => {
-    setVerifying(r.id);
-    try {
-      const traceRes = await fetch("/api/trace", {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ address: r.address }),
-      });
-      const trace: TraceResult = await traceRes.json();
-      if (!traceRes.ok) throw new Error("Re-trace failed");
-
-      const trailing = "";
-      const reportRes = await fetch("/api/report", {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ ...trace, prevHash: r.prevHash }),
-      });
-      const rep = await reportRes.json();
-      if (!reportRes.ok) throw new Error(rep.error || "Re-verify failed");
-
-      const same = rep.contentHash === r.contentHash;
-      const verdict = same ? "REPRODUCED" : "CHANGED";
-      const detail = same
-        ? "content hash identical — case facts and report text re-derived exactly"
-        : `hash differs — underlying chain state moved between runs${
-            (trace as unknown as { source?: string }).source === "live"
-              ? " (live ledger)"
-              : ""
-          }. First divergence in payload: hops ${
-            trace.hops.length !== r.content.split("Hop ").length - 1 ? "count" : "detail"
-          }`;
-
-      const updated = reports.map((x) =>
-        x.id === r.id
-          ? { ...x, verify: { verdict, detail, verifiedAt: Date.now() } }
-          : x
-      );
-      store(updated);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Re-verify failed");
-    } finally {
-      setVerifying(null);
-    }
-  };
-
-  const exportPdf = (r: Report) => {
-    const w = window.open("", "_blank");
-    if (!w) return;
-    const body = r.content.replace(
-      /&/g, "&amp;"
-    ).replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    w.document.write(`<!doctype html><html><head><title>TraceChain Report ${shortenAddress(r.address, 8, 6)}</title>
-<style>
-  body { font-family: Georgia, 'Times New Roman', serif; color: #111; margin: 3rem auto; max-width: 46rem; line-height: 1.55; }
-  pre { white-space: pre-wrap; font-family: inherit; }
-  .meta { font-family: 'Courier New', monospace; font-size: 11px; background: #f4f4f4; border: 1px solid #ddd; padding: 0.75rem 1rem; margin: 1.5rem 0; }
-  h1,h2,h3 { page-break-after: avoid; }
-  footer { margin-top: 2rem; border-top: 1px solid #ccc; padding-top: 0.75rem; font-size: 11px; color: #555; font-family: 'Courier New', monospace; }
-</style></head><body>
-<pre>${body}</pre>
-<footer>
-SHA-256 (content): ${r.contentHash || r.sha256Hash}<br/>
-previous-link: ${r.prevHash || "genesis"}<br/>
-dataset: v${r.datasetVersion} · sha ${r.datasetSha}<br/>
-generated: ${new Date(r.createdAt).toISOString()} · verify: ${r.verify ? r.verify.verdict : "not re-verified"}
-</footer>
-<script>setTimeout(() => window.print(), 400);</script>
-</body></html>`);
-    w.document.close?.();
-  };
-
-  const chainLen = (() => {
-    const chain = readChain();
-    return chain.length;
-  })();
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const q = new URLSearchParams(window.location.search);
+      const a = q.get("address")?.trim() ?? "";
+      const format = detectChainCode(a);
+      if (!format) return;
+      // a reload must not write, and hash, the same report again
+      window.history.replaceState(null, "", "/reports");
+      setAddress(a);
+      void write(a, chainCode(q.get("chain") ?? "") ?? format);
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      abort.current?.abort();
+    };
+  }, [write]);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-text-primary">
-          Reports
-        </h1>
-        <p className="mt-1 text-sm text-text-secondary">
-          Court-ready investigation reports with SHA-256 content binding and a
-          local hash chain. Reports on file: {reports.length}
-          {chainLen ? ` · chain length: ${chainLen}` : ""}
-        </p>
-      </div>
+    <>
+      <PageHeader title="Reports">
+        Traces the wallet again, then drafts an investigation report and a freeze request letter. The
+        investigating officer checks, corrects and certifies the draft before it is used.
+      </PageHeader>
 
-      <div className="flex items-center gap-3">
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && generate()}
-          placeholder="Wallet address to report on"
-          className="input flex-1 font-mono text-sm"
-        />
-        <button onClick={() => generate()} disabled={generating} className="btn-primary">
-          {generating ? "Generating…" : "Generate Report"}
+      <AddressForm
+        label="Wallet to report on"
+        button="Write report"
+        value={address}
+        onChange={setAddress}
+        chain={chain}
+        onChain={setChain}
+        onSubmit={write}
+        busy={!!step}
+        onCancel={() => abort.current?.abort()}
+        error={error}
+        onError={setError}
+      />
+
+      {step && (
+        <div className="card p-5 md:p-6" role="status">
+          <p className="font-medium">{step === "trace" ? "Tracing the wallet…" : "Writing the draft…"}</p>
+          <div className="mt-5 space-y-3" aria-hidden="true">
+            {["w-1/3", "w-full", "w-11/12", "w-4/5"].map((w) => (
+              <div key={w} className={`skeleton h-4 ${w}`} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {failure && (
+        <Notice tone="error" title="No report was saved">
+          {failure}
+        </Notice>
+      )}
+
+      {reports.length === 0 && !step ? (
+        <Empty title="No reports on this device">
+          Each report is saved here with its SHA-256 hash and the hash of the report before it, so a
+          later change to either one shows.
+        </Empty>
+      ) : (
+        <ul className="space-y-3">
+          {reports.map((r) => (
+            <li key={r.id}>
+              <ReportCard
+                report={r}
+                open={openId === r.id}
+                onToggle={() => setOpenId(openId === r.id ? null : r.id)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function ReportCard({
+  report: r,
+  open,
+  onToggle,
+}: {
+  report: Report;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  const [checking, setChecking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const verify = async () => {
+    setChecking(true);
+    setProblem(null);
+    try {
+      const hash = r.hops
+        ? await contentHash({
+            address: r.address,
+            hops: r.hops,
+            riskScore: r.riskScore ?? 0,
+            content: r.content,
+            prevHash: r.prevHash,
+          })
+        : null;
+      const again = await fetchTrace(r.address, chainCode(r.chain ?? ""));
+      const verify = { ...verdictFor(r, hash, again), verifiedAt: Date.now() };
+      writeStored(
+        REPORTS_KEY,
+        readStored(REPORTS_KEY, NO_REPORTS).map((x) => (x.id === r.id ? { ...x, verify } : x))
+      );
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "The check did not finish.");
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const print = () => {
+    const w = window.open("", "_blank");
+    if (!w) {
+      setProblem("The browser blocked the print window. Allow pop-ups for this site and try again.");
+      return;
+    }
+    const d = w.document;
+    d.title = `TraceChain report ${shortenAddress(r.address, 8, 6)}`;
+    const css = d.createElement("style");
+    css.textContent = PRINT_CSS;
+    d.head.append(css);
+    const add = (tag: string, text: string, cls = "") => {
+      const el = d.createElement(tag);
+      el.textContent = text;
+      el.className = cls;
+      d.body.append(el);
+      return el;
+    };
+    add("h1", "TraceChain draft report");
+    if (r.source === "simulated") add("p", SIMULATED_WARNING, "warn");
+    if (!r.source) add("p", "This report does not record whether its trace was live or simulated.", "warn");
+    const content = d.createElement("div");
+    content.innerHTML = body.current?.innerHTML ?? "";
+    d.body.append(content);
+    add(
+      "div",
+      [
+        `Wallet: ${r.address}`,
+        `Trace source: ${r.source ?? "not recorded"}`,
+        `SHA-256 of trace facts and text: ${r.contentHash || r.sha256Hash}`,
+        `Previous report hash: ${r.prevHash || "none, first report"}`,
+        `Exchange registry: version ${r.datasetVersion}, SHA-256 starts ${r.datasetSha}`,
+        `Written: ${new Date(r.createdAt).toISOString()}`,
+        `Verified: ${r.verify ? `${r.verify.verdict}, ${new Date(r.verify.verifiedAt).toISOString()}` : "not yet"}`,
+      ].join("\n"),
+      "facts"
+    ).style.whiteSpace = "pre-wrap";
+    w.setTimeout(() => w.print(), 300);
+  };
+
+  return (
+    <article className="card">
+      <h2>
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          className="flex w-full items-center justify-between gap-4 rounded-[10px] px-5 py-4 text-left transition-colors hover:bg-surface-2 md:px-6"
+        >
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Address value={r.address} />
+              {r.source && <SourceTag source={r.source} />}
+            </span>
+            <span className="num mt-1 block text-sm font-normal text-text-secondary">
+              {formatTime(r.createdAt)}
+              {r.chain && `, ${chainName(r.chain)}`}
+            </span>
+          </span>
+          <ChevronDown
+            className={`h-5 w-5 shrink-0 text-text-secondary transition-transform ${open ? "rotate-180" : ""}`}
+            aria-hidden="true"
+          />
         </button>
-      </div>
+      </h2>
 
-      {error && (
-        <div className="rounded-sm border border-risk-hi/40 bg-risk-hi/5 px-4 py-3">
-          <span className="text-sm text-risk-hi">{error}</span>
-        </div>
-      )}
+      {open && (
+        <div className="space-y-5 px-5 pb-6 pt-2 md:px-6">
+          {r.source === "simulated" ? (
+            <Notice tone="warning" title="Simulated trace, not evidence">
+              The wallets, transactions and exchange in this report are not real. Do not send the
+              letter.
+            </Notice>
+          ) : (
+            <Notice tone="info" title="Check before you certify">
+              The text is written by a language model from the trace facts. Live traces do not check
+              for mixers or measure transfer speed, so read a “no” or a zero there as “not checked”.
+            </Notice>
+          )}
 
-      {reports.length === 0 && !generating && (
-        <div className="rounded-sm border border-dashed border-border py-20 text-center">
-          <p className="text-sm text-text-secondary">
-            Paste an address and generate the first report
-          </p>
-        </div>
-      )}
-
-      <div className="space-y-3">
-        {reports.map((r) => (
-          <div key={r.id} className="card">
-            <button
-              onClick={() => setOpenId(openId === r.id ? null : r.id)}
-              className="flex w-full items-center justify-between px-5 py-4 text-left"
-            >
-              <div>
-                <div className="font-mono text-sm text-text-primary">
-                  {shortenAddress(r.address, 10, 6)}
-                </div>
-                <div className="mono mt-0.5 text-[10px] text-text-muted">
-                  {new Date(r.createdAt).toISOString().replace("T", " ").slice(0, 19)}
-                </div>
-              </div>
-              <span className="mono text-xs text-text-secondary">
-                {openId === r.id ? "hide" : "open"}
-              </span>
+          <div className="flex flex-wrap gap-2.5">
+            <button type="button" onClick={print} className="btn btn-primary">
+              Export PDF
             </button>
-            {openId === r.id && (
-              <div className="space-y-4 border-t border-border px-5 py-4">
-                <div className="mono rounded-sm border border-border bg-surface-2 px-4 py-2 text-[10px] leading-relaxed text-text-muted">
-                  content-hash: {r.contentHash || r.sha256Hash}
-                  <br />
-                  prev-link: {r.prevHash || "genesis"} · dataset v{r.datasetVersion} · sha {r.datasetSha}
-                  {r.verify && (
-                    <>
-                      <br />
-                      re-verify [{new Date(r.verify.verifiedAt).toISOString().slice(0, 16)}]:{" "}
-                      <span className={r.verify.verdict === "REPRODUCED" ? "text-risk-low" : "text-risk-med"}>
-                        {r.verify.verdict}
-                      </span>{" "}
-                      — {r.verify.detail}
-                    </>
-                  )}
-                </div>
+            <button type="button" onClick={verify} disabled={checking} className="btn btn-ghost">
+              {checking ? "Verifying…" : "Re-verify"}
+            </button>
+          </div>
 
-                <div className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-text-secondary">
-                  {r.content}
-                </div>
-
-                <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-                  <button onClick={() => exportPdf(r)} className="btn-primary text-xs">
-                    Export PDF
-                  </button>
-                  <button
-                    onClick={() => reverify(r)}
-                    disabled={verifying === r.id}
-                    className="btn-ghost text-xs"
-                  >
-                    {verifying === r.id ? "Re-verifying…" : "Re-verify"}
-                  </button>
-                </div>
-              </div>
+          <div aria-live="polite">
+            {problem && <Notice tone="error">{problem}</Notice>}
+            {!problem && r.verify && (
+              <p className="text-sm">
+                <span
+                  className={`font-medium ${
+                    r.verify.verdict === "REPRODUCED"
+                      ? "text-risk-low"
+                      : r.verify.verdict === "ALTERED"
+                        ? "text-risk-hi"
+                        : "text-risk-med"
+                  }`}
+                >
+                  {r.verify.verdict}
+                </span>{" "}
+                <span className="text-text-secondary">
+                  {r.verify.detail} Checked {formatTime(r.verify.verifiedAt)}.
+                </span>
+              </p>
             )}
           </div>
-        ))}
-      </div>
-    </div>
+
+          <div ref={body} className="max-w-[78ch]">
+            <Markdown text={r.content} />
+          </div>
+
+          <dl className="grid gap-x-6 gap-y-1 rounded-md bg-surface-2 px-4 py-3.5 text-sm md:grid-cols-[11rem_minmax(0,1fr)] md:gap-y-2">
+            <dt className="text-text-secondary">SHA-256 hash</dt>
+            <dd className="mono break-all">{r.contentHash || r.sha256Hash}</dd>
+            <dt className="text-text-secondary">Previous report</dt>
+            <dd className="mono break-all">{r.prevHash || "None, this is the first"}</dd>
+            <dt className="text-text-secondary">Exchange registry</dt>
+            <dd>
+              Version {r.datasetVersion}, <span className="mono">{r.datasetSha}</span>
+            </dd>
+          </dl>
+        </div>
+      )}
+    </article>
   );
 }

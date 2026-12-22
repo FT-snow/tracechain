@@ -1,35 +1,36 @@
 "use client";
 
-import { motion, Variants } from "framer-motion";
-import { cn } from "@/lib/utils";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
-const variants: Variants = {
-  hidden: { opacity: 0, y: 24 },
-  visible: { opacity: 1, y: 0 },
-};
-
+/** Content is visible without JavaScript; only blocks still below the screen are hidden, then raised in. */
 export default function Reveal({
   children,
   className,
-  delay = 0,
-  as: Tag = "div",
+  order = 0,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   className?: string;
-  delay?: number;
-  as?: "div" | "section" | "li" | "span" | "p" | "h2" | "h3";
+  order?: number;
 }) {
-  const MotionTag = motion(Tag);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || el.getBoundingClientRect().top < window.innerHeight) return;
+    el.dataset.reveal = "wait";
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        el.dataset.reveal = "in";
+        io.disconnect();
+      },
+      { rootMargin: "0px 0px -8% 0px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   return (
-    <MotionTag
-      className={cn(className)}
-      variants={variants}
-      initial="hidden"
-      whileInView="visible"
-      viewport={{ once: true, margin: "-80px" }}
-      transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1], delay }}
-    >
+    <div ref={ref} className={className} style={{ "--d": order } as CSSProperties}>
       {children}
-    </MotionTag>
+    </div>
   );
 }

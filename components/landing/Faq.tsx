@@ -1,90 +1,48 @@
-"use client";
-
-import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Plus } from "lucide-react";
 import Reveal from "./Reveal";
 
 const faqs = [
   {
-    q: "How does wallet tracing actually work?",
-    a: "TraceChain traverses fund flow hop-by-hop across BTC, ETH, BSC and USDT-TRC20 automatically.",
+    q: "Does it tell me who owns a wallet?",
+    a: "No. It shows where money went. The exchange knows its customer, and you get that identity from the exchange through legal process.",
   },
   {
-    q: "Do I need blockchain training to use it?",
-    a: "No — the plain-language interface lets anyone submit an address and get a report.",
+    q: "Can I file the report in court?",
+    a: "Not as it is. It is a draft written by a language model from the trace facts. The officer checks it and gives the certificate required by Section 63 of the Bharatiya Sakshya Adhiniyam, 2023.",
   },
   {
-    q: "How fast is an investigation?",
-    a: "A standard three-to-five hop investigation resolves to an exchange in under a minute.",
+    q: "What if no live data comes back?",
+    a: "You see a simulated route, clearly marked as not evidence. It lets you learn the tool, and none of its wallets or transactions are real.",
   },
   {
-    q: "Is the evidence usable in court?",
-    a: "Yes — every report is SHA-256 hashed, making it tamper-proof and legally defensible.",
+    q: "Which exchanges can it name?",
+    a: "Only those in the registry, and today it lists Ethereum wallets only. On Bitcoin, BNB Smart Chain and Tron you get the route but no exchange name.",
   },
   {
-    q: "Does it keep watching afterwards?",
-    a: "Live Watch polls registered wallets and alerts you if dormant funds later move.",
+    q: "Does it see through mixers and bridges?",
+    a: "No. Live traces do not check for mixers and do not follow money from one blockchain to another.",
   },
   {
-    q: "What does it cost to deploy?",
-    a: "It runs on free-tier chain APIs, keeping per-station deployment cost near zero.",
+    q: "How long does a trace take?",
+    a: "In single test runs, a three-hop Ethereum trace took about 2 seconds and a Bitcoin trace about 11. A slow data source adds to that.",
   },
 ];
 
 export default function Faq() {
-  const [open, setOpen] = useState<number | null>(0);
-
   return (
-    <section id="faq" className="border-t border-border">
-      <div className="mx-auto max-w-3xl px-5 py-24 md:px-8 md:py-32">
-        <Reveal className="mb-14 text-center">
-          <h2 className="text-4xl font-bold text-text-primary md:text-5xl">
-            Questions
-          </h2>
-        </Reveal>
-
-        <div className="divide-y divide-border border-b border-border">
-          {faqs.map((f, i) => {
-            const isOpen = open === i;
-            return (
-              <Reveal key={f.q} delay={i * 0.05}>
-                <button
-                  onClick={() => setOpen(isOpen ? null : i)}
-                  className="flex w-full items-center justify-between gap-4 py-5 text-left"
-                  aria-expanded={isOpen}
-                >
-                  <span className="text-base font-medium text-text-primary">
-                    {f.q}
-                  </span>
-                  <motion.span
-                    animate={{ rotate: isOpen ? 45 : 0 }}
-                    transition={{ duration: 0.2 }}
-                    className="flex shrink-0"
-                  >
-                    <Plus className="h-4 w-4 text-text-secondary" />
-                  </motion.span>
-                </button>
-                <AnimatePresence initial={false}>
-                  {isOpen && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: "auto", opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                      className="overflow-hidden"
-                    >
-                      <p className="pb-6 pr-8 text-sm leading-relaxed text-text-secondary">
-                        {f.a}
-                      </p>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </Reveal>
-            );
-          })}
-        </div>
-      </div>
+    <section id="limits" className="bg-surface px-4 py-24 md:px-8 md:py-36">
+      <Reveal>
+        <h2 className="display text-[11vw] sm:text-6xl lg:text-[5vw]">What it can’t tell you</h2>
+      </Reveal>
+      <dl className="mt-14 space-y-12 md:mt-20 md:space-y-16">
+        {faqs.map((f) => (
+          <Reveal key={f.q}>
+            <div className="grid gap-x-12 gap-y-3 lg:grid-cols-2">
+              <dt className="display text-3xl leading-[1.12] md:text-4xl">{f.q}</dt>
+              <dd className="max-w-[52ch] text-lg">{f.a}</dd>
+            </div>
+          </Reveal>
+        ))}
+      </dl>
     </section>
   );
 }

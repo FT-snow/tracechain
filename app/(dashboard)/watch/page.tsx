@@ -1,274 +1,237 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import { useSearchParams } from "next/navigation";
-import { demoAlerts } from "@/lib/data";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import AddressForm, { type ChainChoice } from "@/components/app/AddressForm";
+import { Address, Empty, PageHeader, Panel, SourceTag } from "@/components/app/ui";
+import { chainCode, chainName, detectChainCode, type ChainCode } from "@/lib/chains";
+import { DEFAULT_POLL_SECONDS, POLL_KEY, validPoll } from "@/lib/client/settings";
+import { readStored, useStored, writeStored } from "@/lib/client/storage";
+import { fetchTrace } from "@/lib/client/trace";
+import {
+  ALERTS_KEY,
+  NO_ALERTS,
+  NO_RESULTS,
+  NO_WATCHED,
+  RESULTS_KEY,
+  WATCH_KEY,
+  nextResult,
+  watchKey,
+  type CheckResult,
+  type Watched,
+} from "@/lib/client/watch";
 import { timeAgo } from "@/lib/utils";
 
-interface Watched {
-  address: string;
-  chain: string;
-  since: number;
+function save(w: Watched, result: CheckResult, message: string | null) {
+  // the wallet may have been removed while its check was running
+  if (!readStored(WATCH_KEY, NO_WATCHED).some((x) => watchKey(x) === watchKey(w))) return;
+  writeStored(RESULTS_KEY, { ...readStored(RESULTS_KEY, NO_RESULTS), [watchKey(w)]: result });
+  if (message)
+    writeStored(
+      ALERTS_KEY,
+      [
+        { id: crypto.randomUUID(), address: w.address, message, at: Date.now() },
+        ...readStored(ALERTS_KEY, NO_ALERTS),
+      ].slice(0, 100)
+    );
 }
 
-interface PollResult {
-  risk: number | null;
-  source: string;
-  hops: number;
-  exchange: string | null;
-  lastChecked: number;
-  failed?: boolean;
+async function check(w: Watched) {
+  const prev = readStored(RESULTS_KEY, NO_RESULTS)[watchKey(w)];
+  try {
+    const t = await fetchTrace(w.address, chainCode(w.chain));
+    const { result, message } = nextResult(prev, t, Date.now());
+    save(w, result, message);
+  } catch {
+    save(
+      w,
+      {
+        risk: null,
+        source: "error",
+        hops: 0,
+        exchange: null,
+        lastChecked: Date.now(),
+        failed: true,
+        route: prev?.route,
+      },
+      null
+    );
+  }
 }
-
-function inferChain(address: string) {
-  if (/^0x[a-fA-F0-9]{40}$/.test(address)) return "ETH";
-  if (/^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(address)) return "BTC";
-  if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address)) return "TRX";
-  return "ETH";
-}
-
-const POLL_MS = 60_000;
 
 export default function WatchPage() {
-  const params = useSearchParams();
-  const autoAdded = useRef(false);
-  const [input, setInput] = useState("");
+  const [address, setAddress] = useState("");
+  const [chain, setChain] = useState<ChainChoice>("AUTO");
   const [error, setError] = useState<string | null>(null);
-  const [watched, setWatched] = useState<Watched[]>([]);
-  const [results, setResults] = useState<Record<string, PollResult>>({});
-  const [polling, setPolling] = useState(false);
-  const pollingRef = useRef(false);
+  const [checking, setChecking] = useState<string | null>(null);
+  const [watched, setWatched] = useStored(WATCH_KEY, NO_WATCHED);
+  const [results] = useStored(RESULTS_KEY, NO_RESULTS);
+  const [alerts, setAlerts] = useStored(ALERTS_KEY, NO_ALERTS);
+  const [storedPoll] = useStored(POLL_KEY, DEFAULT_POLL_SECONDS);
+  const seconds = validPoll(storedPoll);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const [, tick] = useState(0);
 
-  useEffect(() => {
-    const raw = localStorage.getItem("tracechain_watch");
-    if (raw) setWatched(JSON.parse(raw));
-    const rawR = localStorage.getItem("tracechain_watch_results");
-    if (rawR) setResults(JSON.parse(rawR));
-  }, []);
-
-  const persist = (list: Watched[]) => {
-    setWatched(list);
-    localStorage.setItem("tracechain_watch", JSON.stringify(list));
-  };
-
-  const poll = useCallback(async (list: Watched[]) => {
-    if (pollingRef.current || list.length === 0) return;
-    pollingRef.current = true;
-    setPolling(true);
-    const next: Record<string, PollResult> = { ...results };
+  // one request at a time: the free data sources limit how often they can be asked
+  const enqueue = useCallback((list: Watched[]) => {
     for (const w of list) {
-      try {
-        const res = await fetch("/api/trace", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(process.env.NEXT_PUBLIC_TRACECHAIN_API_KEY
-              ? { "x-api-key": process.env.NEXT_PUBLIC_TRACECHAIN_API_KEY }
-              : {}),
-          },
-          body: JSON.stringify({ address: w.address }),
-        });
-        const d = await res.json();
-        if (res.ok) {
-          next[w.address] = {
-            risk: d.riskScore ?? null,
-            source: d.source === "live" ? "live" : "simulated",
-            hops: (d.hops ?? []).length,
-            exchange: d.exchangeMatch?.name ?? null,
-            lastChecked: Date.now(),
-          };
-        } else {
-          next[w.address] = {
-            risk: null,
-            source: "error",
-            hops: 0,
-            exchange: null,
-            lastChecked: Date.now(),
-            failed: true,
-          };
-        }
-      } catch {
-        next[w.address] = {
-          risk: null,
-          source: "error",
-          hops: 0,
-          exchange: null,
-          lastChecked: Date.now(),
-          failed: true,
-        };
-      }
+      queue.current = queue.current.then(async () => {
+        setChecking(watchKey(w));
+        await check(w);
+        setChecking(null);
+      });
     }
-    setResults(next);
-    localStorage.setItem("tracechain_watch_results", JSON.stringify(next));
-    pollingRef.current = false;
-    setPolling(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    poll(watched);
-    const t = setInterval(() => poll(watched), POLL_MS);
-    return () => clearInterval(t);
-  }, [watched, poll]);
+  const add = useCallback(
+    (a: string, c: ChainCode): boolean => {
+      const list = readStored(WATCH_KEY, NO_WATCHED);
+      const w = { address: a, chain: c, since: Date.now() };
+      if (list.some((x) => watchKey(x) === watchKey(w))) return false;
+      setWatched([...list, w]);
+      enqueue([w]);
+      return true;
+    },
+    [enqueue, setWatched]
+  );
 
-  const add = (override?: string) => {
-    const addr = (override ?? input).trim();
-    if (addr.length < 20) {
-      setError("Address too short");
-      return;
-    }
-    if (watched.some((w) => w.address === addr)) {
-      setError("Already watched");
-      return;
-    }
-    setError(null);
-    persist([...watched, { address: addr, chain: inferChain(addr), since: Date.now() }]);
-    setInput("");
+  useEffect(() => {
+    const start = setTimeout(() => {
+      const existing = readStored(WATCH_KEY, NO_WATCHED);
+      const q = new URLSearchParams(window.location.search);
+      const a = q.get("address")?.trim() ?? "";
+      const format = detectChainCode(a);
+      enqueue(existing);
+      if (format) add(a, chainCode(q.get("chain") ?? "") ?? format);
+      if (a) window.history.replaceState(null, "", "/watch");
+    }, 0);
+    const poll = setInterval(() => enqueue(readStored(WATCH_KEY, NO_WATCHED)), seconds * 1000);
+    const clock = setInterval(() => tick((n) => n + 1), 15_000);
+    return () => {
+      clearTimeout(start);
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+  }, [seconds, enqueue, add]);
+
+  const remove = (w: Watched) => {
+    setWatched(watched.filter((x) => watchKey(x) !== watchKey(w)));
+    const rest = { ...readStored(RESULTS_KEY, NO_RESULTS) };
+    delete rest[watchKey(w)];
+    writeStored(RESULTS_KEY, rest);
   };
-
-  const remove = (address: string) =>
-    persist(watched.filter((w) => w.address !== address));
-
-  useEffect(() => {
-    const q = params.get("address");
-    if (!q || autoAdded.current) return;
-    autoAdded.current = true;
-    const current: Watched[] = JSON.parse(
-      localStorage.getItem("tracechain_watch") || "[]"
-    );
-    if (!current.some((w) => w.address === q)) {
-      const next = [...current, { address: q, chain: inferChain(q), since: Date.now() }];
-      setWatched(next);
-      localStorage.setItem("tracechain_watch", JSON.stringify(next));
-    }
-  }, [params]);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-text-primary">
-          Live Watch
-        </h1>
-        <p className="mt-1 text-sm text-text-secondary">
-          Registered wallets are polled continuously. Movement triggers alerts.
-        </p>
-      </div>
+    <>
+      <PageHeader title="Live Watch">
+        {`Traces each wallet again every ${seconds} seconds and records an alert when its live route changes. Checks run only while this page is open.`}
+      </PageHeader>
 
-      <div className="flex items-center gap-3">
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-          placeholder="Paste wallet address to watch"
-          className="input flex-1 font-mono text-sm"
-        />
-        <button onClick={() => add()} className="btn-primary">
-          Watch
-        </button>
-      </div>
+      <AddressForm
+        label="Wallet to watch"
+        button="Watch wallet"
+        value={address}
+        onChange={setAddress}
+        chain={chain}
+        onChain={setChain}
+        error={error}
+        onError={setError}
+        onSubmit={(a, c) => {
+          if (add(a, c)) setAddress("");
+          else setError("You are already watching this wallet.");
+        }}
+      />
 
-      {error && (
-        <div className="rounded-sm border border-risk-hi/40 bg-risk-hi/5 px-4 py-3">
-          <span className="text-sm text-risk-hi">{error}</span>
-        </div>
-      )}
-
-      <div className="card">
-        <div className="border-b border-border px-5 py-3">
-          <h3 className="text-sm font-semibold text-text-primary">
-            Watched Wallets
-          </h3>
-        </div>
+      <Panel title="Wallets on watch" aside={watched.length ? `${watched.length} on this device` : undefined}>
         {watched.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-text-secondary">
-            No wallets registered. Paste an address above.
-          </p>
+          <Empty title="No wallets on watch">
+            Add a wallet above, or choose Watch wallet on a trace result.
+          </Empty>
         ) : (
-          <div className="divide-y divide-border">
-            {watched.map((w) => (
-              <div
-                key={w.address}
-                className="flex items-center justify-between px-5 py-3.5"
-              >
-                <div>
-                  <div className="font-mono text-sm text-text-primary">
-                    {w.address}
+          <ul className="-my-4 divide-y">
+            {watched.map((w) => {
+              const r = results[watchKey(w)];
+              const busy = checking === watchKey(w);
+              return (
+                <li
+                  key={watchKey(w)}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-4 text-sm md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_7rem_auto]"
+                >
+                  <div className="min-w-0">
+                    <Link
+                      href={`/trace?address=${encodeURIComponent(w.address)}&chain=${w.chain}`}
+                      className="link"
+                    >
+                      <Address value={w.address} />
+                    </Link>
+                    <p className="mt-1 text-text-muted">
+                      {chainName(w.chain)}, since {new Date(w.since).toISOString().slice(0, 10)}
+                    </p>
                   </div>
-                  <div className="mono mt-0.5 text-[10px] text-text-muted">
-                    {w.chain} · since {new Date(w.since).toISOString().slice(0, 10)}
+                  <div className="col-span-2 row-start-2 md:col-span-1 md:row-start-auto">
+                    {!r ? (
+                      <p className="text-text-secondary">{busy ? "First check running…" : "Waiting for first check"}</p>
+                    ) : r.failed ? (
+                      <p className="text-risk-hi">Last check failed. It will be tried again.</p>
+                    ) : (
+                      <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <SourceTag source={r.source} />
+                        <span>
+                          {r.exchange
+                            ? `${r.source === "live" ? "Reached" : "Simulated route to"} ${r.exchange}`
+                            : "No exchange named"}
+                          , {r.hops}{" "}
+                          {r.hops === 1 ? "hop" : "hops"}, risk {r.risk}
+                        </span>
+                      </p>
+                    )}
                   </div>
-                </div>
-                <div className="flex items-center gap-4">
-                  {(() => {
-                    const r = results[w.address];
-                    if (!r) {
-                      return (
-                        <span className="mono text-[10px] uppercase tracking-wider text-text-muted">
-                          queued
-                        </span>
-                      );
-                    }
-                    if (r.failed) {
-                      return (
-                        <span className="mono text-[10px] uppercase tracking-wider text-risk-hi">
-                          check failed
-                        </span>
-                      );
-                    }
-                    return (
-                      <div className="flex items-center gap-3 text-right">
-                        <div>
-                          <div className="mono text-xs font-bold text-text-primary">
-                            {r.risk}/99
-                          </div>
-                          <div className="mono text-[9px] text-text-muted">
-                            {r.source} · {r.hops} hops
-                          </div>
-                        </div>
-                        <span className="mono text-[9px] text-text-muted">
-                          {timeAgo(r.lastChecked)}
-                        </span>
-                      </div>
-                    );
-                  })()}
+                  <p className="num col-start-1 text-text-muted md:col-start-auto md:text-right">
+                    {busy && r ? "Checking…" : r ? timeAgo(r.lastChecked) : ""}
+                  </p>
                   <button
-                    onClick={() => remove(w.address)}
-                    className="mono text-xs text-text-muted transition-colors hover:text-risk-hi"
+                    type="button"
+                    onClick={() => remove(w)}
+                    className="btn btn-ghost col-start-2 row-start-1 md:col-start-auto md:row-start-auto"
+                    aria-label={`Stop watching ${w.address}`}
                   >
-                    remove
+                    Remove
                   </button>
-                </div>
-              </div>
-            ))}
-          </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
-      </div>
+      </Panel>
 
-      <div className="card">
-        <div className="border-b border-border px-5 py-3">
-          <h3 className="text-sm font-semibold text-text-primary">Alerts</h3>
-        </div>
-        <div className="divide-y divide-border">
-          {demoAlerts.map((a) => (
-            <div key={a.id} className="flex items-start gap-3 px-5 py-3.5">
-              <div
-                className="mt-1.5 h-2 w-2 shrink-0"
-                style={{
-                  background:
-                    a.severity === "high" ? "var(--risk-hi)" : "var(--risk-med)",
-                }}
-              />
-              <div className="flex-1">
-                <div className="text-sm text-text-primary">{a.message}</div>
-                <div className="mono mt-0.5 text-[10px] text-text-muted">
-                  {timeAgo(a.time)}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
+      <Panel
+        title="Alerts"
+        aside={
+          alerts.length > 0 && (
+            <button type="button" className="link" onClick={() => setAlerts([])}>
+              Clear alerts
+            </button>
+          )
+        }
+      >
+        {alerts.length === 0 ? (
+          <Empty title="No alerts">
+            An alert appears here when two live checks of the same wallet give different
+            transactions. Simulated results never raise one.
+          </Empty>
+        ) : (
+          <ul className="-my-3 divide-y">
+            {alerts.map((a) => (
+              <li key={a.id} className="flex flex-wrap justify-between gap-x-6 gap-y-1 py-3 text-sm">
+                <span>{a.message}</span>
+                <span className="text-text-muted">
+                  <Address value={a.address} /> · {timeAgo(a.at)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    </>
   );
 }

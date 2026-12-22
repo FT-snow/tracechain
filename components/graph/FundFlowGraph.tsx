@@ -1,22 +1,20 @@
 "use client";
 
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { useMemo, useRef, useState, useEffect } from "react";
-import { Hop } from "@/lib/data";
+import { useReducedMotion } from "framer-motion";
+import type { TraceHop } from "@/lib/client/trace";
 import { shortenAddress } from "@/lib/utils";
 
 const COLORS = {
-  victim: "#f5f5f5",
-  wallet: "#9a9a9a",
-  mixer: "#ff9500",
-  exchange: "#ff3b3b",
+  reported: "#f5f5f5",
+  wallet: "#bdbdbd",
+  exchange: "#ff4a45",
 };
 
-function nodeColor(type: Hop["type"]) {
-  return COLORS[type] ?? COLORS.wallet;
-}
+type NodeKind = keyof typeof COLORS;
 
 function Node({
   position,
@@ -26,7 +24,6 @@ function Node({
   sublabel,
   appear,
   highlight,
-  onClick,
 }: {
   position: [number, number, number];
   color: string;
@@ -35,7 +32,6 @@ function Node({
   sublabel?: string;
   appear?: boolean;
   highlight?: boolean;
-  onClick?: () => void;
 }) {
   const scale = useRef(0);
   const mesh = useRef<THREE.Mesh>(null);
@@ -63,7 +59,7 @@ function Node({
   });
 
   return (
-    <group position={position} onClick={onClick}>
+    <group position={position}>
       <mesh
         ref={mesh}
         onPointerOver={() => setHovered(true)}
@@ -89,21 +85,20 @@ function Node({
       )}
       <Html
         center
-        distanceFactor={15}
+        distanceFactor={18}
         position={[0, radius + 0.9, 0]}
-        style={{ pointerEvents: "none", opacity: appear ? Math.min(scale.current, 1) : 1 }}
+        style={{ pointerEvents: "none" }}
         zIndexRange={[10, 0]}
       >
         <div
           className="flex flex-col items-center gap-0.5 whitespace-nowrap"
-          style={{ fontFamily: "var(--font-mono)" }}
         >
-          <span className="text-[10px] tracking-wider text-text-secondary">
+          <span className="text-base text-text-primary">
             {label}
           </span>
           {sublabel && (
             <span
-              className="text-[9px] font-semibold uppercase tracking-[0.14em]"
+              className="text-base font-medium"
               style={{ color }}
             >
               {sublabel}
@@ -221,52 +216,56 @@ function FlowParticle({
   );
 }
 
+/** Phones need a wider view for the whole route to fit across the screen. */
+function FitCamera() {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  useEffect(() => {
+    camera.position.setLength(size.width < 560 ? 26 : 17.7);
+    camera.updateProjectionMatrix();
+  }, [camera, size.width]);
+  return null;
+}
+
 function Scene({
   hops,
-  victimAddress,
-  building,
+  startAddress,
+  exchange,
+  still,
 }: {
-  hops: Hop[];
-  victimAddress: string;
-  building: boolean;
+  hops: TraceHop[];
+  startAddress: string;
+  exchange?: string;
+  still: boolean;
 }) {
-  const [selected, setSelected] = useState<number | null>(null);
-
   const { nodes, edges } = useMemo(() => {
     const nodesArr: {
       address: string;
-      type: Hop["type"];
-      label?: string;
+      kind: NodeKind;
+      label: string;
       pos: [number, number, number];
-    }[] = [];
-    nodesArr.push({
-      address: victimAddress,
-      type: "victim",
-      label: "Victim",
-      pos: [-9, 0, 3],
-    });
+    }[] = [
+      { address: startAddress, kind: "reported", label: "Reported wallet", pos: [-9, 0, 3] },
+    ];
 
     hops.forEach((h, i) => {
-      // position depends ONLY on the hop index — fixed step per hop,
-      // so existing nodes never move when a new hop appears (no wobble)
-      const x = -9 + (i + 1) * 4.6;
-      const z = 3 - (i + 1) * 3;
+      const last = i === hops.length - 1 && !!exchange;
       nodesArr.push({
         address: h.to,
-        type: h.type,
-        label: h.label,
-        pos: [x, i % 2 === 0 ? 1.4 : -1.4, z],
+        kind: last ? "exchange" : "wallet",
+        label: last ? exchange! : `Wallet ${i + 1}`,
+        pos: [-9 + (i + 1) * 4.6, i % 2 === 0 ? 1.4 : -1.4, 3 - (i + 1) * 3],
       });
     });
 
-    const edgesArr = hops.map((h, i) => ({
+    const edgesArr = hops.map((_, i) => ({
       from: i,
       to: i + 1,
-      color: nodeColor(h.type),
+      color: COLORS[nodesArr[i + 1].kind],
     }));
 
     return { nodes: nodesArr, edges: edgesArr };
-  }, [hops, victimAddress]);
+  }, [hops, startAddress, exchange]);
 
   return (
     <>
@@ -284,17 +283,14 @@ function Scene({
 
       {nodes.map((n, i) => (
         <Node
-          key={n.address}
+          key={`${n.address}-${i}`}
           position={n.pos}
-          color={COLORS[n.type]}
-          radius={n.type === "exchange" ? 0.72 : n.type === "victim" ? 0.66 : 0.44}
+          color={COLORS[n.kind]}
+          radius={n.kind === "exchange" ? 0.72 : n.kind === "reported" ? 0.66 : 0.44}
           label={shortenAddress(n.address)}
-          sublabel={
-            n.label ?? (n.type === "victim" ? "Victim Reported" : n.type.toUpperCase())
-          }
-          appear={building}
-          highlight={n.type === "exchange" || n.type === "victim"}
-          onClick={() => setSelected(i)}
+          sublabel={n.label}
+          appear={!still}
+          highlight={n.kind !== "wallet"}
         />
       ))}
 
@@ -304,12 +300,12 @@ function Scene({
           from={nodes[e.from].pos}
           to={nodes[e.to].pos}
           color={e.color}
-          appear={building}
+          appear={!still}
           delay={i * 0.3}
         />
       ))}
 
-      {edges.map((e, i) => (
+      {!still && edges.map((e, i) => (
         <FlowParticle
           key={`p-${i}`}
           from={nodes[e.from].pos}
@@ -321,13 +317,14 @@ function Scene({
 
       <OrbitControls
         enablePan={false}
-        autoRotate
+        autoRotate={!still}
         autoRotateSpeed={0.3}
         enableDamping
+        enableZoom={false}
         dampingFactor={0.05}
         rotateSpeed={0.6}
         minDistance={7}
-        maxDistance={26}
+        maxDistance={30}
         minPolarAngle={Math.PI / 2.6}
         maxPolarAngle={Math.PI / 2.05}
         target={[0, 0, -1]}
@@ -339,17 +336,14 @@ function Scene({
 
 export default function FundFlowGraph({
   hops,
-  victimAddress,
-  building = true,
+  startAddress,
+  exchange,
 }: {
-  hops: Hop[];
-  victimAddress: string;
-  building?: boolean;
+  hops: TraceHop[];
+  startAddress: string;
+  exchange?: string;
 }) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-
-  if (!mounted) return <div className="h-full w-full" />;
+  const still = useReducedMotion() ?? false;
 
   return (
     <Canvas
@@ -358,7 +352,8 @@ export default function FundFlowGraph({
       gl={{ antialias: true, alpha: true }}
       className="h-full w-full"
     >
-      <Scene hops={hops} victimAddress={victimAddress} building={building} />
+      <FitCamera />
+      <Scene hops={hops} startAddress={startAddress} exchange={exchange} still={still} />
     </Canvas>
   );
 }
