@@ -18,7 +18,7 @@ export function PageHeader({
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="display text-[2rem]">{title}</h1>
+        <h1 className="display text-[1.625rem] md:text-[2rem]">{title}</h1>
         {children && <p className="mt-2 max-w-[68ch] text-text-secondary">{children}</p>}
       </div>
       {action}
@@ -143,7 +143,7 @@ export function SourceTag({ source }: { source: string }) {
 
 export function Address({ value, className }: { value: string; className?: string }) {
   return (
-    <span className={cn("mono text-sm", className)} title={value}>
+    <span className={cn("mono whitespace-nowrap text-sm", className)} title={value}>
       <span className="sr-only">{value}</span>
       <span aria-hidden="true">{shortenAddress(value, 8, 6)}</span>
     </span>

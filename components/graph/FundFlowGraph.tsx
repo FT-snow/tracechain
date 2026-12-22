@@ -1,6 +1,6 @@
 "use client";
 
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { useMemo, useRef, useState, useEffect } from "react";
@@ -85,7 +85,7 @@ function Node({
       )}
       <Html
         center
-        distanceFactor={18}
+        distanceFactor={15}
         position={[0, radius + 0.9, 0]}
         style={{ pointerEvents: "none" }}
         zIndexRange={[10, 0]}
@@ -216,17 +216,6 @@ function FlowParticle({
   );
 }
 
-/** Phones need a wider view for the whole route to fit across the screen. */
-function FitCamera() {
-  const camera = useThree((s) => s.camera);
-  const size = useThree((s) => s.size);
-  useEffect(() => {
-    camera.position.setLength(size.width < 560 ? 26 : 17.7);
-    camera.updateProjectionMatrix();
-  }, [camera, size.width]);
-  return null;
-}
-
 function Scene({
   hops,
   startAddress,
@@ -324,7 +313,7 @@ function Scene({
         dampingFactor={0.05}
         rotateSpeed={0.6}
         minDistance={7}
-        maxDistance={30}
+        maxDistance={26}
         minPolarAngle={Math.PI / 2.6}
         maxPolarAngle={Math.PI / 2.05}
         target={[0, 0, -1]}
@@ -352,7 +341,6 @@ export default function FundFlowGraph({
       gl={{ antialias: true, alpha: true }}
       className="h-full w-full"
     >
-      <FitCamera />
       <Scene hops={hops} startAddress={startAddress} exchange={exchange} still={still} />
     </Canvas>
   );

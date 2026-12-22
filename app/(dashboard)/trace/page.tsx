@@ -216,7 +216,7 @@ function Result({ trace, onRetry }: { trace: TraceResponse; onRetry: () => void 
           </div>
         </div>
 
-        <div className="mt-8 flex gap-5 border-b text-sm" role="group" aria-label="Route view">
+        <div className="mt-8 hidden gap-5 border-b text-sm sm:flex" role="group" aria-label="Route view">
           {(
             [
               ["trail", "Trail"],
@@ -302,7 +302,7 @@ function Result({ trace, onRetry }: { trace: TraceResponse; onRetry: () => void 
         )}
       </Panel>
 
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 lg:grid-cols-2">
         <Panel title="How the risk score adds up">
           <RiskSum
             score={trace.riskScore}
