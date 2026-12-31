@@ -27,7 +27,7 @@ export type SeverityLevel = NonNullable<HorizontalBarDatum["severity"]>;
 
 const SEVERITY_COLORS: Record<SeverityLevel, string> = {
   danger: "var(--risk-hi)",
-  normal: "var(--text-secondary)",
+  normal: "var(--risk-med)",
   safe: "var(--control)",
 };
 

@@ -143,7 +143,7 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <aside className="hidden bg-surface p-12 lg:flex lg:flex-col lg:justify-center" aria-label="Sample trace">
+      <aside className="hidden border-l bg-surface p-12 lg:flex lg:flex-col lg:justify-center" aria-label="Sample trace">
         <div className="mx-auto w-full max-w-sm">
           <MoneyTrail start={SAMPLE_TRACE.address} hops={SAMPLE_TRACE.hops} exchange={SAMPLE_TRACE.exchange} />
           <p className="mt-10 text-sm text-text-secondary">

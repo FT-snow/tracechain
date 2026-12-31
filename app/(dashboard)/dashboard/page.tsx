@@ -53,11 +53,15 @@ export default function DashboardHome() {
         />
       </Panel>
 
-      <dl className="card grid grid-cols-2 gap-y-6 p-5 md:p-6 lg:grid-cols-4">
+      <dl className="card grid grid-cols-2 gap-y-7 p-5 md:p-6 lg:grid-cols-4">
         {figures.map((f) => (
-          <div key={f.label} className="flex flex-col pr-4">
-            <dt className="order-2 mt-1 text-sm text-text-secondary">{f.label}</dt>
-            <dd className="num order-1 text-2xl font-medium">{f.value}</dd>
+          <div key={f.label} className="min-w-0 pr-4">
+            <Link href={f.href} className="group flex flex-col">
+              <dt className="order-2 mt-1.5 text-sm text-text-secondary transition-colors group-hover:text-text-primary">
+                {f.label}
+              </dt>
+              <dd className="display num order-1 text-4xl md:text-[2.75rem]">{f.value}</dd>
+            </Link>
           </div>
         ))}
       </dl>

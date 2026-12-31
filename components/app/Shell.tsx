@@ -152,7 +152,7 @@ export default function Shell({
         ref={menu}
         onClose={() => setOpen(false)}
         aria-label="Menu"
-        className="m-0 h-dvh max-h-none w-screen max-w-none bg-bg p-0 text-text-primary"
+        className="menu-dialog m-0 h-dvh max-h-none w-screen max-w-none bg-bg p-0 text-text-primary"
       >
         <div className="flex min-h-full flex-col px-3 pb-6">
           <div className="flex h-14 items-center justify-between pl-1">
